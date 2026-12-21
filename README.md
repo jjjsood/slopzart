@@ -88,6 +88,7 @@ download.
 slopzart                    # what is playing right now
 slopzart --watch            # report every new song
 slopzart --alarm            # keep watching, silent unless AI is detected
+slopzart --alarm --skip     # ... and jump to the next song when it is
 slopzart "Artist - Title"
 slopzart song.mp3
 slopzart https://open.spotify.com/track/…
@@ -97,6 +98,7 @@ slopzart https://open.spotify.com/track/…
 |---|---|
 | `-w`, `--watch` | check every new song as it plays |
 | `-a`, `--alarm` | silent unless AI is detected; without a target it keeps watching |
+| `--skip` | jump to the next song when AI is detected (Cast devices and local players); keeps watching |
 | `--once` | while watching, do not report a song again when it is replayed |
 | `-t`, `--threshold` | audio score counted as AI, `0`..`1` (default `0.5`) |
 | `--interval` | seconds between polls (default `15`) |
@@ -135,7 +137,7 @@ on YouTube and only accepts it if title, artist and (when known) length match.
 
 slopzart has no server and no telemetry. To do its job it talks to:
 
-- Cast devices on your local network, read only
+- Cast devices on your local network, read only unless you pass `--skip`
 - YouTube, to find and download the song being checked
 - Apple's iTunes Search API, with the artist name
 - TikTok, with a handle derived from the artist name

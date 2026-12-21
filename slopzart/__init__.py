@@ -20,8 +20,10 @@ import time
 import unicodedata
 import wave
 from collections import Counter, deque
-from dataclasses import asdict, dataclass
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
+from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import unquote, urlencode, urlparse, parse_qs
@@ -41,6 +43,8 @@ class Track:
     url: str | None = None  # anything yt-dlp can download
     path: str | None = None  # local audio file
     origin: str = ""
+    # jumps to the next song on whatever is playing this one
+    skip: Callable[[], object] | None = field(default=None, compare=False, repr=False)
 
     @property
     def key(self) -> tuple:
@@ -163,7 +167,9 @@ def mpris_tracks() -> list[Track]:
             log.info("%s: %s", name, error)
             continue
         if track := mpris_track(meta, name.split(".")[3]):
-            tracks.append(track)
+            command = ["busctl", "--user", "call", *player, "Next"]
+            tracks.append(replace(track, skip=partial(
+                subprocess.run, command, check=True, capture_output=True, timeout=5)))
     return tracks
 
 
@@ -193,7 +199,7 @@ def player_track(artist: str, title: str, seconds: float | None, player: str) ->
 
 
 # Windows PowerShell 5.1 cannot await WinRT calls itself, hence the AsTask detour.
-WINDOWS_NOW_PLAYING = r"""
+WINDOWS_MEDIA = r"""
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -208,6 +214,9 @@ function Await($operation, $type) {
 }
 $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime]
 $manager = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+"""
+
+WINDOWS_NOW_PLAYING = WINDOWS_MEDIA + r"""
 $playing = foreach ($session in $manager.GetSessions()) {
     if ("$($session.GetPlaybackInfo().PlaybackStatus)" -ne 'Playing') { continue }
     $media = Await ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
@@ -215,6 +224,14 @@ $playing = foreach ($session in $manager.GetSessions()) {
                        seconds = $session.GetTimelineProperties().EndTime.TotalSeconds }
 }
 ConvertTo-Json -Compress -InputObject @($playing)
+"""
+
+WINDOWS_SKIP = WINDOWS_MEDIA + r"""
+foreach ($session in $manager.GetSessions()) {
+    if ($session.SourceAppUserModelId -eq $env:SLOPZART_APP) {
+        $null = Await ($session.TrySkipNextAsync()) ([bool])
+    }
+}
 """
 
 WINDOWS_TOAST = r"""
@@ -248,9 +265,12 @@ def windows_tracks() -> list[Track]:
         warn_once("cannot read what Windows is playing (-v for details)")
         log.info("%s %s", error, getattr(error, "stderr", ""))
         return []
-    tracks = (player_track(i.get("artist"), i.get("title"), i.get("seconds"), i.get("app") or "windows")
-              for i in items if i)
-    return [t for t in tracks if t]
+    tracks = []
+    for item in filter(None, items):
+        app = item.get("app") or "windows"
+        if track := player_track(item.get("artist"), item.get("title"), item.get("seconds"), app):
+            tracks.append(replace(track, skip=partial(powershell, WINDOWS_SKIP, SLOPZART_APP=app)))
+    return tracks
 
 
 # macOS has no public system-wide "now playing" API, so ask the two common players.
@@ -287,7 +307,9 @@ def mac_tracks() -> list[Track]:
             log.info("%s %s", error, getattr(error, "stderr", ""))
             continue
         if track := mac_track(app, out):
-            tracks.append(track)
+            command = ["osascript", "-e", f'tell application "{app}" to next track']
+            tracks.append(replace(track, skip=partial(
+                subprocess.run, command, check=True, capture_output=True, timeout=10)))
     return tracks
 
 
@@ -301,7 +323,7 @@ def local_tracks() -> list[Track]:
 
 
 class Casts:
-    """Google Cast devices on the LAN, discovered in the background (read only)."""
+    """Google Cast devices on the LAN, discovered in the background."""
 
     def __init__(self):
         import pychromecast
@@ -322,7 +344,7 @@ class Casts:
                 time.sleep(1)
                 if track := cast_track(cast.status.display_name or "",
                                        cast.media_controller.status, cast.cast_info.friendly_name):
-                    found.append(track)
+                    found.append(replace(track, skip=cast.media_controller.queue_next))
             except Exception as error:  # one bad device must not stop the rest
                 log.info("%s: %s", cast.cast_info.friendly_name, error)
         return found
@@ -609,6 +631,18 @@ def playing(casts: Casts) -> list[Track]:
     return list({t.key: t for t in casts.tracks() + local_tracks()}.values())
 
 
+def skip_song(track: Track, casts: Casts):
+    """Jump to the next song. Scoring takes a while, so only if this one is still playing."""
+    for current in playing(casts):
+        if current.key == track.key and current.skip:
+            try:
+                current.skip()
+                print(f"slopzart: skipped {current.label}", file=sys.stderr, flush=True)
+            except Exception as error:  # the next song simply does not come early
+                print(f"slopzart: could not skip {current.label}", file=sys.stderr, flush=True)
+                log.info("%s", error)
+
+
 def monitor(args, detector: Detector, casts: Casts):
     done, failures = {}, Counter()  # done: song -> result, None if there is nothing to report
     # A song counts as restarted once it was missing from two polls; a single miss is a hiccup.
@@ -619,11 +653,16 @@ def monitor(args, detector: Detector, casts: Casts):
         for track in tracks:
             if track.key in done:
                 restarted = not any(track.key in poll for poll in recent)
-                if restarted and done[track.key] and not args.once:
-                    emit(done[track.key], args)
+                if restarted and done[track.key]:
+                    if not args.once:
+                        emit(done[track.key], args)
+                    if args.skip and done[track.key].alarm:
+                        skip_song(track, casts)
                 continue
             try:
                 done[track.key] = process(track, detector, args)
+                if args.skip and done[track.key].alarm:
+                    skip_song(track, casts)
             except LookupError as error:  # not a song we can get: expected, stay quiet
                 log.info("%s: %s", track.label, error)
                 done[track.key] = None
@@ -674,6 +713,8 @@ def parse_args(argv=None):
     parser.add_argument("-a", "--alarm", action="store_true",
                         help="stay silent unless AI music is detected, then print and notify; "
                              "without TARGET this keeps watching")
+    parser.add_argument("--skip", action="store_true",
+                        help="skip to the next song when AI music is detected; without TARGET this keeps watching")
     parser.add_argument("--once", action="store_true",
                         help="while watching, report each song only once, not again when it is replayed")
     parser.add_argument("-t", "--threshold", type=float, default=0.5,
@@ -683,8 +724,8 @@ def parse_args(argv=None):
     parser.add_argument("-v", "--verbose", action="store_true", help="show diagnostics on stderr")
     parser.add_argument("--version", action="version", version=f"slopzart {version('slopzart')}")
     args = parser.parse_args(argv)
-    if args.watch and args.targets:
-        parser.error("--watch does not take targets")
+    if (args.watch or args.skip) and args.targets:
+        parser.error("--watch and --skip do not take targets")
     if not 0 <= args.threshold <= 1:
         parser.error("--threshold must be between 0 and 1")
     if args.interval < 1:
@@ -706,7 +747,7 @@ def main(argv=None) -> int:
         return EXIT_ERROR
     detector = Detector()
     try:
-        if args.watch or (args.alarm and not args.targets):
+        if args.watch or args.skip or (args.alarm and not args.targets):
             casts = Casts()
             try:
                 monitor(args, detector, casts)

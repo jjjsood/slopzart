@@ -141,7 +141,7 @@ class Replay(unittest.TestCase):
     ai, human = Track("a", "ai", 100), Track("b", "human", 100)
 
     def reported(self, polls, once=False):
-        args = SimpleNamespace(alarm=True, json=False, threshold=0.5, interval=15, once=once)
+        args = SimpleNamespace(alarm=True, json=False, threshold=0.5, interval=15, once=once, skip=False)
         analyse = mock.Mock(side_effect=lambda t, *a: Result(t.label, "x", 0.9, "v", t.title == "ai"))
         with mock.patch.object(slopzart, "playing", side_effect=[*polls, KeyboardInterrupt]), \
              mock.patch.object(slopzart, "analyse", analyse), mock.patch.object(slopzart, "notify") as notify, \
@@ -165,6 +165,44 @@ class Replay(unittest.TestCase):
 
     def test_once(self):
         self.assertEqual(self.reported([[self.ai], [], [], [self.ai]], once=True), (1, 1))
+
+
+class Skip(unittest.TestCase):
+    def skipped(self, polls, once=False):
+        skip = mock.Mock()
+        songs = {name: Track("a", name, 100, skip=skip if name == "ai" else None) for name in ("ai", "human")}
+        args = SimpleNamespace(alarm=True, json=False, threshold=0.5, interval=15, once=once, skip=True)
+        analyse = lambda t, *a: Result(t.label, "x", 0.9, "v", t.title == "ai")
+        with mock.patch.object(slopzart, "playing", side_effect=[*([songs[n] for n in p] for p in polls),
+                                                                 KeyboardInterrupt]), \
+             mock.patch.object(slopzart, "analyse", analyse), mock.patch.object(slopzart, "notify"), \
+             mock.patch.object(slopzart.time, "sleep"), contextlib.redirect_stdout(io.StringIO()), \
+             contextlib.redirect_stderr(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+            slopzart.monitor(args, mock.Mock(), None)
+        return skip.call_count
+
+    # every new or restarted AI song is looked up a second time right before skipping it
+    def test_skips_ai_song(self):
+        self.assertEqual(self.skipped([["ai"], ["ai"]]), 1)
+
+    def test_leaves_human_song_alone(self):
+        self.assertEqual(self.skipped([["human"]]), 0)
+
+    def test_never_skips_the_song_that_followed_while_scoring(self):
+        self.assertEqual(self.skipped([["ai"], ["human"]]), 0)
+
+    def test_skips_a_replay_even_with_once(self):
+        self.assertEqual(self.skipped([["ai"], ["ai"], [], [], ["ai"], ["ai"]], once=True), 2)
+
+    def test_local_player_gets_next(self):
+        answers = {"list": [{"name": "org.mpris.MediaPlayer2.demo"}], "PlaybackStatus": {"data": "Playing"},
+                   "Metadata": {"data": {"xesam:title": {"data": "Song"}}}}
+        with mock.patch.object(slopzart.shutil, "which", return_value="busctl"), \
+             mock.patch.object(slopzart, "busctl", side_effect=lambda *a: answers[a[-1]]), \
+             mock.patch.object(slopzart.subprocess, "run") as run:
+            track, = slopzart.mpris_tracks()
+            track.skip()
+        self.assertEqual(run.call_args.args[0][-1], "Next")
 
 
 if __name__ == "__main__":
