@@ -1,6 +1,7 @@
 import contextlib
 import io
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -80,6 +81,24 @@ class Platforms(unittest.TestCase):
             command = run.call_args.args[0]
             code = command[2] if platform == "darwin" else command[-1]
             self.assertNotIn(evil, code)
+
+
+class Popup(unittest.TestCase):
+    def test_windows_popup_points_at_shipped_icons(self):
+        with mock.patch.object(slopzart.sys, "platform", "win32"), \
+             mock.patch.object(slopzart, "powershell") as powershell:
+            slopzart.popup("title", "body")
+        icons = Path(powershell.call_args.kwargs["SLOPZART_ICONS"])
+        for colour in ("black", "white"):
+            self.assertTrue((icons / f"icon-{colour}.png").is_file(), colour)
+
+    def test_linux_popup_passes_shipped_icon(self):
+        with mock.patch.object(slopzart.sys, "platform", "linux"), \
+             mock.patch.object(slopzart.shutil, "which", return_value="notify-send"), \
+             mock.patch.object(slopzart.subprocess, "run") as run:
+            slopzart.popup("title", "body")
+        icon = next(a for a in run.call_args.args[0] if a.startswith("--icon="))
+        self.assertTrue(Path(icon.removeprefix("--icon=")).is_file())
 
 
 class Verdict(unittest.TestCase):

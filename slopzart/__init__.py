@@ -226,6 +226,16 @@ $text = $xml.GetElementsByTagName('text')
 $null = $text.Item(0).AppendChild($xml.CreateTextNode($env:SLOPZART_TITLE))
 $null = $text.Item(1).AppendChild($xml.CreateTextNode($env:SLOPZART_BODY))
 $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+try {
+    # Show our own name and icon instead of "Windows PowerShell". The icon follows the system theme.
+    $theme = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -ErrorAction SilentlyContinue
+    $colour = if ($theme.SystemUsesLightTheme -eq 0) { 'white' } else { 'black' }
+    $key = 'HKCU:\Software\Classes\AppUserModelId\slopzart'
+    if (-not (Test-Path $key)) { $null = New-Item $key -Force }
+    $null = New-ItemProperty $key -Name DisplayName -Value 'slopzart' -Force
+    $null = New-ItemProperty $key -Name IconUri -Value "$env:SLOPZART_ICONS\icon-$colour.png" -Force
+    $app = 'slopzart'
+} catch { }  # without the registry entry the popup still appears, under PowerShell's name
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($xml))
 """
 
@@ -558,12 +568,14 @@ def render(result: Result) -> str:
 def popup(title: str, body: str):
     """Desktop notification with whatever the system brings along."""
     if sys.platform == "win32":
-        powershell(WINDOWS_TOAST, SLOPZART_TITLE=title, SLOPZART_BODY=body)
+        powershell(WINDOWS_TOAST, SLOPZART_TITLE=title, SLOPZART_BODY=body,
+                   SLOPZART_ICONS=str(Path(__file__).parent))
     elif sys.platform == "darwin":
         script = "on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run"
         subprocess.run(["osascript", "-e", script, body, title], check=True, timeout=10, capture_output=True)
     elif shutil.which("notify-send"):
-        subprocess.run(["notify-send", "--app-name=slopzart", "--urgency=critical", "--",
+        icon = Path(__file__).with_name("icon-symbolic.svg")
+        subprocess.run(["notify-send", "--app-name=slopzart", "--urgency=critical", f"--icon={icon}", "--",
                         title, html.escape(body)], check=True, timeout=5, capture_output=True)
 
 

@@ -54,6 +54,10 @@ Example Artist - Example Song  [Kitchen, YouTube Music]
 | Playing on this computer | MPRIS players (browsers, Spotify, VLC …) | everything in the system media controls | Spotify and Music apps only |
 | Desktop notification | `notify-send` | toast | Notification Center |
 
+On Windows the first notification adds the registry key
+`HKCU\Software\Classes\AppUserModelId\slopzart`, so that it shows the name and icon of
+slopzart. `pip uninstall` leaves it behind; you can delete it.
+
 Reading the local player and showing notifications on Windows needs a logged-in desktop
 session; it does not work from SSH or a service. macOS asks once for permission to control
 Spotify or Music. The macOS code has unit tests but has never run on a Mac.

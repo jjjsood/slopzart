@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- GNOME recolours "-symbolic" icons to match the theme; other desktops show this violet. -->
+  <path fill="#8b5cf6" d="M36 6 L58 12 V24 L42 20 V42 H36 Z"/>
+  <path fill="#8b5cf6" fill-rule="evenodd" d="M15 30 H33 A9 9 0 0 1 42 39 V51 A9 9 0 0 1 33 60 H15 A9 9 0 0 1 6 51 V39 A9 9 0 0 1 15 30 Z
+    M12.5 42 a4.5 4.5 0 1 0 9 0 a4.5 4.5 0 1 0 -9 0 Z
+    M26.5 42 a4.5 4.5 0 1 0 9 0 a4.5 4.5 0 1 0 -9 0 Z
+    M19 51 H29 a2 2 0 0 1 0 4 H19 a2 2 0 0 1 0 -4 Z"/>
+  <rect fill="#8b5cf6" x="22" y="22" width="4" height="9"/>
+  <circle fill="#8b5cf6" cx="24" cy="20" r="4.5"/>
+</svg>

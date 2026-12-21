@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "slopzart"
-version = "0.1.0"
+version = "0.1.1"
 description = "Check whether the music you are playing is AI-generated"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -41,4 +41,4 @@ slopzart = "slopzart:main"
 packages = ["slopzart"]
 
 [tool.setuptools.package-data]
-slopzart = ["model.onnx", "LICENSE.sonics"]
+slopzart = ["model.onnx", "LICENSE.sonics", "*.png", "*.svg"]
