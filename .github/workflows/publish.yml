@@ -22,7 +22,7 @@ jobs:
   test:
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.14"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -30,6 +30,17 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
+      - run: pip install -e .
+      - run: python -m unittest
+
+  # Separate so that it cannot hold up a release: GitHub often has no macOS runner free.
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
       - run: pip install -e .
       - run: python -m unittest
 

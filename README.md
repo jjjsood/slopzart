@@ -186,7 +186,8 @@ rm -rf .venv-export
 ```
 
 **Releasing:** raise `version` in `pyproject.toml` and push to `main`. GitHub Actions tests
-on Linux, Windows and macOS, publishes to PyPI and tags the release. Pushes without a new
+on Linux and Windows, publishes to PyPI and tags the release. macOS is tested alongside and
+does not hold up the release. Pushes without a new
 version only run the tests.
 
 Code lives in [`slopzart/`](https://github.com/jjjsood/slopzart/blob/main/slopzart/__init__.py), tests in [`test_slopzart.py`](https://github.com/jjjsood/slopzart/blob/main/test_slopzart.py).
