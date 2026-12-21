@@ -19,7 +19,7 @@ import tempfile
 import time
 import unicodedata
 import wave
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import asdict, dataclass
 from datetime import date
 from importlib.metadata import version
@@ -597,10 +597,10 @@ def emit(result: Result, args):
         notify(result)
 
 
-def process(track: Track, detector: Detector, args) -> int:
+def process(track: Track, detector: Detector, args) -> Result:
     result = analyse(track, detector, args.threshold, args.alarm)
     emit(result, args)
-    return EXIT_AI if result.alarm else EXIT_CLEAN
+    return result
 
 
 # --- modes -------------------------------------------------------------------
@@ -610,24 +610,30 @@ def playing(casts: Casts) -> list[Track]:
 
 
 def monitor(args, detector: Detector, casts: Casts):
-    done, failures = set(), Counter()
+    done, failures = {}, Counter()  # done: song -> result, None if there is nothing to report
+    # A song counts as restarted once it was missing from two polls; a single miss is a hiccup.
+    recent = deque([set(), set()], maxlen=2)
     detector.load()  # fail loudly now, not silently later
     while True:
-        for track in playing(casts):
+        tracks = playing(casts)
+        for track in tracks:
             if track.key in done:
+                restarted = not any(track.key in poll for poll in recent)
+                if restarted and done[track.key] and not args.once:
+                    emit(done[track.key], args)
                 continue
             try:
-                process(track, detector, args)
-                done.add(track.key)
+                done[track.key] = process(track, detector, args)
             except LookupError as error:  # not a song we can get: expected, stay quiet
                 log.info("%s: %s", track.label, error)
-                done.add(track.key)
+                done[track.key] = None
             except Exception as error:
                 failures[track.key] += 1
                 log.info("%s: %s", track.label, error)
                 if failures[track.key] == 3:  # silence must not look like "all clear"
                     print(f"slopzart: could not check {track.label}: {error}", file=sys.stderr)
-                    done.add(track.key)
+                    done[track.key] = None
+        recent.append({track.key for track in tracks})
         time.sleep(args.interval)
 
 
@@ -649,7 +655,7 @@ def once(args, detector: Detector) -> int:
     codes = [worst]
     for track in tracks:
         try:
-            codes.append(process(track, detector, args))
+            codes.append(EXIT_AI if process(track, detector, args).alarm else EXIT_CLEAN)
         except Exception as error:
             print(f"slopzart: {track.label}: {error}", file=sys.stderr)
             codes.append(EXIT_ERROR)
@@ -668,6 +674,8 @@ def parse_args(argv=None):
     parser.add_argument("-a", "--alarm", action="store_true",
                         help="stay silent unless AI music is detected, then print and notify; "
                              "without TARGET this keeps watching")
+    parser.add_argument("--once", action="store_true",
+                        help="while watching, report each song only once, not again when it is replayed")
     parser.add_argument("-t", "--threshold", type=float, default=0.5,
                         help="audio score counted as AI, 0..1 (default: %(default)s)")
     parser.add_argument("--interval", type=float, default=15, help="seconds between polls (default: %(default)s)")

@@ -97,10 +97,14 @@ slopzart https://open.spotify.com/track/…
 |---|---|
 | `-w`, `--watch` | check every new song as it plays |
 | `-a`, `--alarm` | silent unless AI is detected; without a target it keeps watching |
+| `--once` | while watching, do not report a song again when it is replayed |
 | `-t`, `--threshold` | audio score counted as AI, `0`..`1` (default `0.5`) |
 | `--interval` | seconds between polls (default `15`) |
 | `--json` | one JSON object per result |
 | `-v`, `--verbose` | diagnostics on stderr |
+
+While watching, a song is reported again when it starts over after another song or a pause
+of about half a minute. It is not downloaded or scored again.
 
 Exit status: `0` no AI detected, `1` AI detected, `2` error.
 

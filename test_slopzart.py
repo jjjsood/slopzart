@@ -137,5 +137,35 @@ class Alarm(unittest.TestCase):
             slopzart.parse_args(["--watch", "x - y"])
 
 
+class Replay(unittest.TestCase):
+    ai, human = Track("a", "ai", 100), Track("b", "human", 100)
+
+    def reported(self, polls, once=False):
+        args = SimpleNamespace(alarm=True, json=False, threshold=0.5, interval=15, once=once)
+        analyse = mock.Mock(side_effect=lambda t, *a: Result(t.label, "x", 0.9, "v", t.title == "ai"))
+        with mock.patch.object(slopzart, "playing", side_effect=[*polls, KeyboardInterrupt]), \
+             mock.patch.object(slopzart, "analyse", analyse), mock.patch.object(slopzart, "notify") as notify, \
+             mock.patch.object(slopzart.time, "sleep"), contextlib.redirect_stdout(io.StringIO()), \
+             self.assertRaises(KeyboardInterrupt):
+            slopzart.monitor(args, mock.Mock(), None)
+        return notify.call_count, analyse.call_count
+
+    def test_running_song_alerts_once(self):
+        self.assertEqual(self.reported([[self.ai]] * 4), (1, 1))
+
+    def test_alerts_again_after_another_song_without_scoring_again(self):
+        a, h = [self.ai], [self.human]
+        self.assertEqual(self.reported([a, h, h, a]), (2, 2))
+
+    def test_alerts_again_after_a_pause(self):
+        self.assertEqual(self.reported([[self.ai], [], [], [self.ai]]), (2, 1))
+
+    def test_one_missed_poll_is_no_restart(self):
+        self.assertEqual(self.reported([[self.ai], [], [self.ai]]), (1, 1))
+
+    def test_once(self):
+        self.assertEqual(self.reported([[self.ai], [], [], [self.ai]], once=True), (1, 1))
+
+
 if __name__ == "__main__":
     unittest.main()
