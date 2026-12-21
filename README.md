@@ -157,8 +157,14 @@ python3 -m venv .venv
 .venv/bin/python -m unittest
 ```
 
-The model is not stored in git. Either copy `slopzart/model.onnx` out of a published wheel
-or build it with [`export_model.py`](https://github.com/jjjsood/slopzart/blob/main/export_model.py), which needs PyTorch once:
+The model is not stored in git. Download it from the model release:
+
+```bash
+curl -L -o slopzart/model.onnx https://github.com/jjjsood/slopzart/releases/download/model-1/model.onnx
+```
+
+Or rebuild it with [`export_model.py`](https://github.com/jjjsood/slopzart/blob/main/export_model.py),
+which needs PyTorch once:
 
 ```bash
 python3 -m venv .venv-export
@@ -168,6 +174,10 @@ python3 -m venv .venv-export
 .venv-export/bin/python export_model.py
 rm -rf .venv-export
 ```
+
+**Releasing:** raise `version` in `pyproject.toml` and push to `main`. GitHub Actions tests
+on Linux, Windows and macOS, publishes to PyPI and tags the release. Pushes without a new
+version only run the tests.
 
 Code lives in [`slopzart/`](https://github.com/jjjsood/slopzart/blob/main/slopzart/__init__.py), tests in [`test_slopzart.py`](https://github.com/jjjsood/slopzart/blob/main/test_slopzart.py).
 Issues and pull requests are welcome.
