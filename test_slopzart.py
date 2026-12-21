@@ -1,0 +1,122 @@
+import contextlib
+import io
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+import slopzart
+from slopzart import Result, Track
+
+
+class Matching(unittest.TestCase):
+    song = Track("neon_example", "Paper Lanterns | NX", 225)
+    hit = {"title": "Paper Lanterns | NX", "channel": "neon and 2 more", "duration": 225}
+
+    def test_accepts_real_song(self):
+        self.assertIs(slopzart.best_match([self.hit], self.song), self.hit)
+
+    def test_rejects_other_artist_length_or_title(self):
+        for change in ({"channel": "somebody"}, {"duration": 300}, {"title": "Other"}):
+            self.assertIsNone(slopzart.best_match([{**self.hit, **change}], self.song), change)
+
+    def test_needs_artist(self):
+        self.assertIsNone(slopzart.best_match([self.hit], Track("", "Paper Lanterns")))
+
+
+class Parsing(unittest.TestCase):
+    def test_artist_title(self):
+        self.assertEqual(slopzart.from_target("Some Artist - Blue Hour").title, "Blue Hour")
+
+    def test_garbage_is_rejected(self):
+        with self.assertRaises(ValueError):
+            slopzart.from_target("nonsense")
+
+    def test_spotify_meta(self):
+        page = ('<meta property="og:title" content="A &amp; B"/>'
+                '<meta name="music:duration" content="225"/>'
+                '<meta name="music:musician_description" content="x"/>')
+        self.assertEqual(slopzart.spotify_meta(page), ("x", "A & B", 225.0))
+
+    def test_cast_ignores_bad_id_and_paused(self):
+        media = SimpleNamespace(player_is_playing=True, duration=200, content_id="x; rm",
+                                title="t\x1b[2J", artist="a")
+        track = slopzart.cast_track("YouTube Music", media, "Kitchen")
+        self.assertIsNone(track.url)
+        self.assertEqual(track.title, "t[2J")
+        media.player_is_playing = False
+        self.assertIsNone(slopzart.cast_track("Spotify", media, "Kitchen"))
+
+    def test_mpris_skips_long_videos(self):
+        meta = {"xesam:title": {"data": "t"}, "mpris:length": {"data": 3_330_000_000}}
+        self.assertIsNone(slopzart.mpris_track(meta, "chromium"))
+
+
+class Platforms(unittest.TestCase):
+    def test_windows_media_sessions(self):
+        out = ('[null,{"artist":"a","title":"t\\u001b","seconds":200,"app":"Spotify.exe"},'
+               '{"artist":"a","title":"long video","seconds":3000,"app":"msedge"}]')
+        with mock.patch.object(slopzart, "powershell", return_value=out):
+            self.assertEqual(slopzart.windows_tracks(), [Track("a", "t", 200, origin="Spotify.exe")])
+
+    def test_broken_source_is_reported_once(self):
+        err = io.StringIO()
+        slopzart._warned.clear()
+        with mock.patch.object(slopzart, "powershell", side_effect=OSError), contextlib.redirect_stderr(err):
+            slopzart.windows_tracks()
+            slopzart.windows_tracks()
+        self.assertEqual(err.getvalue().count("cannot read"), 1)
+
+    def test_mac_durations(self):
+        self.assertEqual(slopzart.mac_track("Spotify", "a\tb\t225000\n").duration, 225)
+        self.assertEqual(slopzart.mac_track("Music", "a\tb\t225,5\n").duration, 225.5)
+        self.assertIsNone(slopzart.mac_track("Music", "\n"))
+
+    def test_popup_passes_text_as_data(self):
+        evil = '"; do shell script "x'
+        for platform in ("darwin", "win32"):
+            with mock.patch.object(slopzart.sys, "platform", platform), \
+                 mock.patch.object(slopzart.subprocess, "run") as run:
+                slopzart.popup("t", evil)
+            command = run.call_args.args[0]
+            code = command[2] if platform == "darwin" else command[-1]
+            self.assertNotIn(evil, code)
+
+
+class Verdict(unittest.TestCase):
+    def test_levels(self):
+        self.assertEqual(slopzart.verdict(0.9, True, 0.5), "AI likely")
+        self.assertIn("audio only", slopzart.verdict(0.9, False, 0.5))
+        self.assertIn("context only", slopzart.verdict(0.1, True, 0.5))
+        self.assertEqual(slopzart.verdict(0.1, False, 0.5), "no AI signs")
+
+    def test_mass(self):
+        rows = [(f"2026-0{m}-{d:02}", f"t{m}{d}") for m in (6, 7) for d in range(1, 21)]
+        self.assertEqual(slopzart.mass_stats(rows + rows)[0], 40)
+        self.assertTrue(slopzart.mass_stats(rows)[4])
+        slow = [(f"20{y}-01-01", f"t{y}{i}") for y in range(18, 23) for i in range(6)]
+        self.assertFalse(slopzart.mass_stats(slow)[4])
+
+
+class Alarm(unittest.TestCase):
+    def run_emit(self, alarm):
+        out = io.StringIO()
+        args = SimpleNamespace(alarm=True, json=False)
+        with contextlib.redirect_stdout(out), mock.patch.object(slopzart, "notify") as notify:
+            slopzart.emit(Result("a - b", "x", 0.9 if alarm else 0.1, "v", alarm), args)
+        return out.getvalue(), notify.called
+
+    def test_silent_without_ai(self):
+        self.assertEqual(self.run_emit(False), ("", False))
+
+    def test_speaks_up_on_ai(self):
+        out, notified = self.run_emit(True)
+        self.assertIn("a - b", out)
+        self.assertTrue(notified)
+
+    def test_watch_rejects_targets(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            slopzart.parse_args(["--watch", "x - y"])
+
+
+if __name__ == "__main__":
+    unittest.main()

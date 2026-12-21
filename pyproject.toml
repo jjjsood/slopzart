@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "slopzart"
+version = "0.1.0"
+description = "Check whether the music you are playing is AI-generated"
+readme = "README.md"
+requires-python = ">=3.11"
+keywords = ["ai", "music", "detector", "deepfake", "chromecast", "cli"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Sound/Audio :: Analysis",
+]
+license = "MIT"
+license-files = ["LICENSE", "slopzart/LICENSE.sonics"]
+authors = [{ name = "jjjsood" }]
+dependencies = [
+    "numpy",
+    "onnxruntime",
+    "pychromecast",
+    "soxr",
+    "yt-dlp",
+    "yt-dlp-ejs",
+]
+
+[project.urls]
+Homepage = "https://github.com/jjjsood/slopzart"
+Issues = "https://github.com/jjjsood/slopzart/issues"
+
+[project.scripts]
+slopzart = "slopzart:main"
+
+[tool.setuptools]
+packages = ["slopzart"]
+
+[tool.setuptools.package-data]
+slopzart = ["model.onnx", "LICENSE.sonics"]
