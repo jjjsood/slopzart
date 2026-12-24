@@ -24,12 +24,14 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from functools import partial
+from http.client import HTTPException
 from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import unquote, urlencode, urlparse, parse_qs
 from urllib.request import Request, urlopen
 
 MODEL = Path(__file__).with_name("model.onnx")
+CAST_MEDIA = "urn:x-cast:com.google.cast.media"
 MAX_SECONDS = 900  # longer items are podcasts, mixes or videos, not songs
 EXIT_CLEAN, EXIT_AI, EXIT_ERROR = 0, 1, 2
 log = logging.getLogger("slopzart")
@@ -338,9 +340,11 @@ class Casts:
         for cast in list(self.devices.values()):
             try:
                 cast.wait(timeout=5)
-                if not (cast.status and cast.status.app_id):
+                # The idle screen is an app too, but has no media channel. update_status() would
+                # launch a media player there, which wakes the TV; the nocheck variant never launches.
+                if not (cast.status and CAST_MEDIA in cast.status.namespaces):
                     continue
-                cast.media_controller.update_status()
+                cast.media_controller.send_message_nocheck({"type": "GET_STATUS"})
                 time.sleep(1)
                 if track := cast_track(cast.status.display_name or "",
                                        cast.media_controller.status, cast.cast_info.friendly_name):
@@ -484,10 +488,19 @@ def mass_stats(rows: list[tuple[str, str]]):
     return len(rows), first, last, per_day, len(rows) >= 30 and per_month >= 8
 
 
+def artist_names(artist: str) -> list[str]:
+    """The full name, then the lead artist of a collaboration ("A, B und C" -> "A")."""
+    lead = re.split(r",\s|\s(?:&|and|und|feat\.?|ft\.?)\s", artist, maxsplit=1, flags=re.I)[0].strip()
+    return list(dict.fromkeys([artist, lead or artist]))
+
+
 def releases(artist: str, title: str) -> tuple[str, bool]:
-    query = urlencode({"term": artist, "entity": "song", "attribute": "artistTerm", "limit": 200})
-    results = json.loads(fetch(f"https://itunes.apple.com/search?{query}"))["results"]
-    same = [r for r in results if r["artistName"].casefold() == artist.casefold()]
+    for name in artist_names(artist):
+        query = urlencode({"term": name, "entity": "song", "attribute": "artistTerm", "limit": 200})
+        results = json.loads(fetch(f"https://itunes.apple.com/search?{query}"))["results"]
+        same = [r for r in results if r["artistName"].casefold() == name.casefold()]
+        if same:
+            break
     # Namesakes: keep only the artist id this very title belongs to.
     ids = {r["artistId"] for r in same if r.get("trackName", "").casefold() == title.casefold()}
     ids = ids or {r["artistId"] for r in same}
@@ -496,7 +509,8 @@ def releases(artist: str, title: str) -> tuple[str, bool]:
     count, first, last, per_day, flag = mass_stats(
         [(r["releaseDate"][:10], r["trackName"]) for r in same if r["artistId"] in ids])
     more = "+" if len(results) >= 200 else ""
-    return f"{count}{more} tracks, {first}..{last}, up to {per_day}/day{' [!]' if flag else ''}", flag
+    who = f"{name}: " if name != artist else ""
+    return f"{who}{count}{more} tracks, {first}..{last}, up to {per_day}/day{' [!]' if flag else ''}", flag
 
 
 def distribution(description: str) -> str:
@@ -510,6 +524,16 @@ def distribution(description: str) -> str:
 
 def tiktok(artist: str) -> tuple[str, bool]:
     """AI labels on the newest videos. The account is matched by name only."""
+    text = ""
+    for name in artist_names(artist):
+        found, flag = tiktok_account(name)
+        if "no readable" not in found and found:
+            return found, flag
+        text = found or text
+    return text, False
+
+
+def tiktok_account(artist: str) -> tuple[str, bool]:
     handle = re.sub(r"[^a-z0-9_.]", "", artist.casefold())
     if not 2 <= len(handle) <= 24:
         return "", False
@@ -523,8 +547,12 @@ def tiktok(artist: str) -> tuple[str, bool]:
         ids = []
     declared = labelled = read = 0
     for video in ids:
-        page = fetch(f"https://www.tiktok.com/@{handle}/video/{video}",
-                     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140 Safari/537.36")
+        try:
+            page = fetch(f"https://www.tiktok.com/@{handle}/video/{video}",
+                         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140 Safari/537.36")
+        except (OSError, HTTPException) as error:  # one broken page must not discard the others
+            log.info("tiktok video %s: %s", video, error)
+            continue
         read += '"IsAigc"' in page
         declared += '"IsAigc":true' in page
         labelled += bool(re.search(r'"(moderationAigcLabelType|aigcLabelType)":"?[1-9]', page))
@@ -717,7 +745,7 @@ def parse_args(argv=None):
                         help="skip to the next song when AI music is detected; without TARGET this keeps watching")
     parser.add_argument("--once", action="store_true",
                         help="while watching, report each song only once, not again when it is replayed")
-    parser.add_argument("-t", "--threshold", type=float, default=0.5,
+    parser.add_argument("-t", "--threshold", type=float, default=0.65,
                         help="audio score counted as AI, 0..1 (default: %(default)s)")
     parser.add_argument("--interval", type=float, default=15, help="seconds between polls (default: %(default)s)")
     parser.add_argument("--json", action="store_true", help="one JSON object per result")

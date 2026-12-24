@@ -1,6 +1,8 @@
 import contextlib
 import io
+import json
 import unittest
+from http.client import IncompleteRead
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -99,6 +101,48 @@ class Popup(unittest.TestCase):
             slopzart.popup("title", "body")
         icon = next(a for a in run.call_args.args[0] if a.startswith("--icon="))
         self.assertTrue(Path(icon.removeprefix("--icon=")).is_file())
+
+
+class CastPolling(unittest.TestCase):
+    def poll(self, namespaces):
+        cast = mock.Mock(status=SimpleNamespace(app_id="E8C28D3C", display_name="x", namespaces=namespaces))
+        cast.media_controller.status = SimpleNamespace(player_is_playing=False, duration=None)
+        casts = slopzart.Casts.__new__(slopzart.Casts)
+        casts.devices = {"id": cast}
+        with mock.patch.object(slopzart.time, "sleep"):
+            casts.tracks()
+        cast.media_controller.update_status.assert_not_called()  # may launch an app
+        return cast.media_controller.send_message_nocheck.called
+
+    def test_idle_device_is_left_alone(self):
+        self.assertFalse(self.poll(["urn:x-cast:com.google.cast.debugoverlay"]))
+
+    def test_player_is_asked(self):
+        self.assertTrue(self.poll([slopzart.CAST_MEDIA]))
+
+
+class Research(unittest.TestCase):
+    def test_lead_artist(self):
+        for name, lead in (("A, B und C", "A"), ("REDROOM und Dr.Sound", "REDROOM"), ("A & B", "A"),
+                           ("A feat. B", "A")):
+            self.assertEqual(slopzart.artist_names(name), [name, lead])
+        for name in ("Bukovskis", "Andy Lund", "Tyler,The Creator"):
+            self.assertEqual(slopzart.artist_names(name), [name])
+
+    def test_releases_fall_back_to_lead_artist(self):
+        song = {"artistName": "A", "artistId": 1, "trackName": "t", "releaseDate": "2026-01-01T00:00:00Z"}
+        pages = [json.dumps({"results": r}) for r in ([], [song])]
+        with mock.patch.object(slopzart, "fetch", side_effect=pages):
+            self.assertTrue(slopzart.releases("A und B", "t")[0].startswith("A: 1 tracks"))
+
+    def test_one_broken_tiktok_page_keeps_the_others(self):
+        lister = mock.MagicMock()
+        lister.__enter__.return_value.extract_info.return_value = {"entries": [{"id": "1"}, {"id": "2"}]}
+        with mock.patch.object(slopzart, "ydl", return_value=lister), \
+             mock.patch.object(slopzart, "fetch", side_effect=[IncompleteRead(b""), '"IsAigc":true']):
+            text, flag = slopzart.tiktok("somebody")
+        self.assertIn("1 videos", text)
+        self.assertTrue(flag)
 
 
 class Verdict(unittest.TestCase):

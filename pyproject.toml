@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "slopzart"
-version = "0.1.3"
+version = "0.1.4"
 description = "Check whether the music you are playing is AI-generated"
 readme = "README.md"
 requires-python = ">=3.11"

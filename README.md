@@ -100,7 +100,7 @@ slopzart https://open.spotify.com/track/…
 | `-a`, `--alarm` | silent unless AI is detected; without a target it keeps watching |
 | `--skip` | jump to the next song when AI is detected (Cast devices and local players); keeps watching |
 | `--once` | while watching, do not report a song again when it is replayed |
-| `-t`, `--threshold` | audio score counted as AI, `0`..`1` (default `0.5`) |
+| `-t`, `--threshold` | audio score counted as AI, `0`..`1` (default `0.65`) |
 | `--interval` | seconds between polls (default `15`) |
 | `--json` | one JSON object per result |
 | `-v`, `--verbose` | diagnostics on stderr |
